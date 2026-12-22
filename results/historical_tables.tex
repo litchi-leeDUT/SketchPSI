@@ -1,0 +1,262 @@
+% Archival fragment. Tables and prose preserved from revision 06 for audit.
+\subsection{Implementation cost at fixed communication}
+We compared the original v6 code with the v7 optimization of the
+same protocol. We interleaved four runs per configuration on a
+single Linux host at $2^{20}$ items with the 5\% table. Taking
+the slower endpoint in each run, the median fell from
+5.688 to 4.550\,s with four workers and from 4.853 to 4.120\,s with
+eight. These changes reduce the medians by 20.0\% and 15.1\%,
+respectively. Both builds exchange exactly 15,351,459 bytes. Changes include
+batching field inversions, reorganizing accumulation of the reply hints,
+processing query rows in stripes and radix sorting prefixes.
+Table~\ref{tab:stages} shows the largest absolute reductions in
+setup and return. With eight workers, label generation took slightly
+longer. We measured the changes together, so the timings do not
+isolate individual code changes. Appendix~\ref{app:measure} reports
+size and overlap sweeps.
+
+\begin{table}[t]
+\caption{Receiver stage medians in milliseconds on Linux loopback.
+The headers give build and worker count per party. Stage timers
+include waiting for the peer. The last row takes the slower endpoint
+per run before computing the median, so the columns need not add up.}
+\label{tab:stages}
+\centering\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Stage & v6 (4) & v7 (4) & v6 (8) & v7 (8)\\
+\midrule
+
+Setup & 1243.0 & 879.5 & 1161.5 & 825.5\\
+
+Rows & 804.5 & 694.5 & 799.0 & 657.0\\
+
+Table correction & 597.5 & 599.5 & 602.5 & 594.5\\
+
+Labels & 889.0 & 814.0 & 720.5 & 756.0\\
+
+Return & 2065.0 & 1568.0 & 1687.0 & 1284.5\\
+
+\midrule Full session & 5688.0 & 4549.5 & 4853.0 & 4120.0\\
+
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Measurement details and observed variation}
+\label{app:measure}
+\lead{Five-run experiment}
+Direct Wi-Fi probes measured 3.694\,ms RTT and 202.03/155.86\,Mbps
+in the two directions. With relay limits of 100, 40, 20 and 10\,Mbps,
+the observed RTTs were 46.312, 45.578, 46.575 and 45.364\,ms.
+Throughputs at the middle two rates were 38.74/38.77 and
+18.75/18.36\,Mbps. These probes characterize the link rather than
+individual sessions. Input strings have prefix
+\texttt{item/} followed by a decimal integer. Receiver indices
+increase from $0$ to $n-1$ and sender indices decrease from $2n-129$
+to $n-128$. The overlap is exactly the receiver's last 128 entries.
+The roles were fixed across protocols, including
+KKRT16. RR22 used independent system randomness at each endpoint.
+We retained and rechecked all 190 receiver outputs, mapping KKRT16
+indices back to input strings.
+
+\subsection{Earlier three-run experiments}
+The full-duplex relay independently limits each direction between an
+Apple M5 sender and a Linux container on an Intel Core i7-12700H.
+On Wi-Fi the Ubuntu desktop paired with that container receives for
+KKRT16 and sends otherwise. The cloud AMD EPYC host in the SSH test
+sends for C++ and receives for C\#. Hosts were shared.
+
+\lead{Drivers}
+KKRT16 uses one channel. Its driver logs the thread option without
+passing it to the PSI routine. We take the larger byte count when
+endpoints differ by five bytes. In the earlier series only, RR22 used one fixed test seed for
+both parties across runs. Those repetitions measure timing variation
+with fixed coins. Private deployments require fresh randomness.
+
+\lead{Interpretation}
+Table~\ref{tab:ranges} gives observed ranges, not confidence intervals.
+We excluded a separate port-mapping pilot in full because several
+baseline runs failed. We keep network paths separate. All included
+runs passed driver checks. Three earlier Wi-Fi C\# profiles reused filenames
+by repetition, leaving only logs for six overwritten outputs.
+
+\lead{Earlier 8.5\% experiment}
+We also tested a different sender and the 8.5\% configuration
+with three repetitions per cell. We summarize these runs separately.
+
+\begin{table}[t]
+\caption{Two hosts, Linux receiver and Apple silicon sender. Receiver
+time in seconds on the direct LAN and through a full-duplex relay
+configured for 40\,ms RTT at each rate in Mbps. The last two rows
+measure only the return on precomputed labels.}
+\label{tab:pair}
+\centering\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Method & LAN & 100 & 40 & 10\\
+\midrule
+
+RR22 Baxos & 3.769 & 4.396 & 7.726 & 27.630\\
+
+RR22 Ribbon & 3.701 & 4.535 & 7.244 & 26.467\\
+
+\scheme{} 5\% & 5.127 & 5.392 & 6.748 & 16.099\\
+
+\scheme{} 8.5\% & 4.462 & 5.265 & 6.451 & 15.107\\
+
+\tagbase{} 8.5\% & 4.004 & 4.483 & 6.981 & 17.087\\
+
+\midrule Correction only & 1.310 & 1.378 & 1.621 & 5.362\\
+
+\tagbase{} only & 0.716 & 0.954 & 2.498 & 6.974\\
+
+\bottomrule
+\end{tabular}
+\end{table}
+
+On this LAN, correction costs an additional 0.46\,s in the full
+8.5\% session. At 10\,Mbps it saves 1.98\,s
+(Table~\ref{tab:pair}). The corresponding difference for the return
+alone is 1.61\,s. These are separate experiments, so the difference
+of the full-session medians need not equal that of the return medians.
+At 40\,Mbps the median falls by 0.53\,s, but the observed ranges
+overlap. At 100\,Mbps correction takes 0.78\,s longer by the same
+measure.
+
+\begin{table*}[t]
+\caption{Earlier experiments with $2^{20}$ items per party and 128 shared items.
+Times are receiver medians in seconds. Wi-Fi and the SSH tunnel use distinct
+hosts. The two rightmost columns use Linux loopback with 20\,ms delay per
+direction, 1\% configured loss and a shared rate limit. The two \tagbase{}
+profiles have different label tables. A dash denotes an unmeasured combination.}
+\label{tab:net}
+\centering
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Protocol & MB & Bits/item & Wi-Fi & SSH tunnel & 40\,Mbps with loss & 10\,Mbps with loss\\
+\midrule
+
+KKRT16 & 119.84 & 914.30 & 7.076 & 25.438 & 27.857 & 97.937\\
+
+RR22 Baxos & 33.45 & 255.21 & 2.701 & 8.807 & 8.936 & 28.670\\
+
+RR22 Ribbon & 31.83 & 242.86 & 2.275 & 7.506 & 8.154 & 27.184\\
+
+\scheme{} 5\% & 15.35 & 117.12 & 4.282 & 7.246 & 9.303 & 16.877\\
+
+\scheme{} 8.5\% & 15.65 & 119.37 & 3.707 & 6.345 & 9.206 & 16.610\\
+
+\tagbase{} 5\% & 17.64 & 134.61 & -- & -- & 8.735 & 18.751\\
+
+\tagbase{} 8.5\% & 17.94 & 136.86 & 3.336 & 5.511 & -- & --\\
+
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\lead{Earlier paths}
+In Table~\ref{tab:net}, RR22 with Ribbon had a lower median than
+the 5\% build on Wi-Fi. Over the SSH tunnel the medians were close
+(7.51 versus 7.25\,s), the ranges overlapped and the hosts switched
+roles across implementations. These runs cannot establish a general
+WAN speed advantage.
+
+\lead{Configured loss}
+With a shared Linux loopback queue, 20\,ms delay per direction and
+1\% configured loss, the 5\% build saved 1.87\,s relative to the
+matched \tagbase{} control at 10\,Mbps but cost 0.57\,s at 40\,Mbps.
+The hardware and queue differ from the two-host experiment, so the
+change in ordering at 40\,Mbps cannot be attributed to loss alone.
+
+\begin{table*}[t]
+\centering\small
+\caption{Receiver time in seconds, median [minimum, maximum] of three
+sessions. Top block corresponds to Table~\ref{tab:pair}. Bottom block
+corresponds to Table~\ref{tab:net}. A dash means no run for that profile.}
+\label{tab:ranges}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Method & Direct LAN & 100\,Mbps & 40\,Mbps & 10\,Mbps\\
+\midrule
+
+RR22 Baxos & 3.77 [2.55, 4.08] & 4.40 [4.00, 4.79] & 7.73 [7.66, 13.52] & 27.63 [27.60, 27.68]\\
+
+RR22 Ribbon & 3.70 [3.15, 4.84] & 4.53 [3.49, 6.50] & 7.24 [7.19, 7.41] & 26.47 [26.32, 26.64]\\
+
+\scheme{} 5\% & 5.13 [4.67, 11.32] & 5.39 [5.25, 5.69] & 6.75 [6.25, 6.99] & 16.10 [15.97, 16.38]\\
+
+\scheme{} 8.5\% & 4.46 [4.15, 5.32] & 5.27 [5.20, 5.75] & 6.45 [6.03, 6.63] & 15.11 [15.09, 15.73]\\
+
+\tagbase{} 8.5\% & 4.00 [3.91, 4.02] & 4.48 [4.46, 7.43] & 6.98 [6.62, 7.38] & 17.09 [16.92, 17.64]\\
+
+Correction only & 1.31 [1.26, 1.52] & 1.38 [1.35, 1.42] & 1.62 [1.62, 1.76] & 5.36 [5.25, 5.43]\\
+
+\tagbase{} only & 0.72 [0.66, 1.77] & 0.95 [0.92, 1.29] & 2.50 [1.93, 2.52] & 6.97 [6.87, 7.01]\\
+
+\midrule
+Method & Wi-Fi & SSH tunnel & Loss, 40\,Mbps & Loss, 10\,Mbps\\
+\midrule
+
+KKRT16 & 7.08 [7.05, 7.21] & 25.44 [22.16, 27.59] & 27.86 [26.69, 28.38] & 97.94 [97.82, 98.02]\\
+
+RR22 Baxos & 2.70 [2.10, 3.12] & 8.81 [6.76, 9.78] & 8.94 [8.79, 9.16] & 28.67 [28.39, 28.83]\\
+
+RR22 Ribbon & 2.28 [1.88, 3.12] & 7.51 [6.56, 9.40] & 8.15 [7.89, 8.64] & 27.18 [27.00, 27.43]\\
+
+\scheme{} 5\% & 4.28 [3.87, 4.73] & 7.25 [7.07, 7.78] & 9.30 [8.50, 9.66] & 16.88 [16.45, 17.01]\\
+
+\scheme{} 8.5\% & 3.71 [3.33, 4.45] & 6.35 [6.29, 6.89] & 9.21 [8.61, 9.24] & 16.61 [15.71, 16.73]\\
+
+\tagbase{} 5\% & -- & -- & 8.74 [7.81, 8.80] & 18.75 [18.66, 18.93]\\
+
+\tagbase{} 8.5\% & 3.34 [3.19, 6.83] & 5.51 [5.26, 5.83] & -- & --\\
+
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\lead{Additional paths}
+An Ubuntu receiver and Apple M5 sender on the Wi-Fi network gave
+medians of 4.212\,s and 4.116\,s for the 5\% and 8.5\% builds,
+3.390\,s for the full 8.5\% \tagbase{} control, and 2.213 and
+2.141\,s for RR22 with Baxos and Ribbon. Returning precomputed labels
+with \tagbase{} took 0.456\,s. KKRT16 did not build on this Mac with
+the available dependency versions. A separate cloud-to-desktop
+KKRT16 experiment took 55.995\,s at the receiver. It provides no
+same-path comparison to the other methods.
+
+\lead{Size and overlap}
+On one Linux host, we tested both table sizes at each of five
+intersection sizes: $0$, $128$, $104{,}857$, $524{,}288$ and
+$1{,}048{,}576$. The 30 sessions at $n=2^{20}$ all returned the
+expected set. The two profiles each retained their byte totals from
+Table~\ref{tab:bytes}. We report the sweep separately from the
+interleaved build comparison because host load differed.
+
+\begin{table}[t]
+\centering\small
+\caption{Linux loopback scale sweep with 128 common items. Each time
+is the median receiver time of three runs. The failure analysis at
+$2^{20}$ is not extrapolated to smaller sets.}
+\label{tab:scale}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{5\% extra}&\multicolumn{2}{c}{8.5\% extra}\\
+$n$ & s & Bits/item & s & Bits/item\\
+\midrule
+
+$2^{16}$ & 1.387 & 228.71 & 1.297 & 230.96\\
+
+$2^{18}$ & 1.995 & 140.68 & 1.981 & 142.93\\
+
+$2^{20}$ & 7.131 & 117.12 & 5.108 & 119.37\\
+
+\bottomrule
+\end{tabular}
+\end{table}
+
+The fixed setup and reply occupy a larger fraction of small instances
+(Table~\ref{tab:scale}). The 117.12-bit figure is specific to the
+million-item profile. Timing samples cannot establish rare-event bounds.
+

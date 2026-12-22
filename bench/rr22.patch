@@ -1,0 +1,88 @@
+--- a/volePSI/fileBased.cpp
++++ b/volePSI/fileBased.cpp
+@@ -240,6 +240,7 @@
+             bool tls = cmd.isSet("tls");
+             bool quiet = cmd.isSet("quiet");
+             bool verbose = cmd.isSet("v");
++            u64 nt = cmd.getOr("nt", 1);
+ 
+             block seed;
+             if (cmd.hasValue("seed"))
+@@ -367,6 +368,12 @@
+                 std::cout << std::chrono::duration_cast<std::chrono::milliseconds>(valEnd - connEnd).count()
+                 << "ms\nrunning PSI... " << std::flush;
+ 
++            // Round-34 instrumentation: application-level bytes exchanged during the
++            // PSI phase only (size exchange above is excluded), and wall-clock time
++            // of the RsPsi protocol run (init excluded, matching perfPSI boundaries).
++            const auto bytesSentBefore = chl.bytesSent();
++            const auto bytesRecvBefore = chl.bytesReceived();
++
+             if (r == Role::Sender)
+             {
+                 RsPsiSender sender;
+@@ -374,14 +381,26 @@
+                 sender.mDebug = debug;
+                 sender.setMultType(type);
+                 sender.setOkvsType(volePSI::parseOkvsType(cmd.getOr<std::string>("okvs", "baxos")));
+-                sender.init(set.size(), theirSize, statSetParam, seed, mal, 1);
++                sender.init(set.size(), theirSize, statSetParam, seed, mal, nt);
+                 macoro::sync_wait(sender.run(set, chl));
+                 macoro::sync_wait(chl.flush());
+ 
+                 auto psiEnd = timer.setTimePoint("");
++                auto psiMs = std::chrono::duration<double, std::milli>(psiEnd - valEnd).count();
++                auto sentDelta = chl.bytesSent() - bytesSentBefore;
++                auto recvDelta = chl.bytesReceived() - bytesRecvBefore;
+                 if (!quiet)
+                     std::cout << std::chrono::duration_cast<std::chrono::milliseconds>(psiEnd - valEnd).count()
+                     << "ms\nDone" << std::endl;
++                std::cout << "RESULT {\"role\":\"sender\",\"n\":" << set.size()
++                    << ",\"peerN\":" << theirSize << ",\"threads\":" << nt
++                    << ",\"okvs\":\"" << cmd.getOr<std::string>("okvs", "baxos")
++                    << "\",\"malicious\":" << (mal ? "true" : "false")
++                    << ",\"psiMs\":" << psiMs
++                    << ",\"bytesSent\":" << sentDelta
++                    << ",\"bytesReceived\":" << recvDelta
++                    << ",\"totalBytes\":" << (sentDelta + recvDelta)
++                    << "}" << std::endl;
+             }
+             else
+             {
+@@ -390,12 +409,16 @@
+                 recver.mDebug = debug;
+                 recver.setMultType(type);
+                 recver.setOkvsType(volePSI::parseOkvsType(cmd.getOr<std::string>("okvs", "baxos")));
+-                recver.init(theirSize, set.size(), statSetParam, seed, mal, 1);
++                recver.init(theirSize, set.size(), statSetParam, seed, mal, nt);
+                 macoro::sync_wait(recver.run(set, chl));
+                 macoro::sync_wait(chl.flush());
+ 
+ 
+                 auto psiEnd = timer.setTimePoint("");
++                auto psiMs = std::chrono::duration<double, std::milli>(psiEnd - valEnd).count();
++                auto sentDelta = chl.bytesSent() - bytesSentBefore;
++                auto recvDelta = chl.bytesReceived() - bytesRecvBefore;
++                auto interSize = recver.mIntersection.size();
+                 if (!quiet)
+                     std::cout << std::chrono::duration_cast<std::chrono::milliseconds>(psiEnd - valEnd).count()
+                     << "ms\nWriting output to " << outPath << std::flush;
+@@ -412,7 +435,17 @@
+ 
+ 
+                 if (verbose)
+-                    std::cout << "intesection_size = " << recver.mIntersection.size() << std::endl;
++                    std::cout << "intesection_size = " << interSize << std::endl;
++                std::cout << "RESULT {\"role\":\"receiver\",\"n\":" << set.size()
++                    << ",\"peerN\":" << theirSize << ",\"threads\":" << nt
++                    << ",\"okvs\":\"" << cmd.getOr<std::string>("okvs", "baxos")
++                    << "\",\"malicious\":" << (mal ? "true" : "false")
++                    << ",\"psiMs\":" << psiMs
++                    << ",\"bytesSent\":" << sentDelta
++                    << ",\"bytesReceived\":" << recvDelta
++                    << ",\"totalBytes\":" << (sentDelta + recvDelta)
++                    << ",\"intersection\":" << interSize
++                    << "}" << std::endl;
+             }
+ 
+         }

@@ -1,0 +1,11 @@
+r=0 h=0 ov=0 ok=True count=0 recovered=True
+r=1 h=0 ov=0 ok=True count=1 recovered=True
+r=2 h=1 ov=0 ok=True count=3 recovered=True
+r=4 h=0 ov=0 ok=True count=4 recovered=True
+r=0 h=2 ov=0 ok=True count=2 recovered=True
+r=1 h=2 ov=0 ok=False count=0 recovered=False
+r=5 h=0 ov=0 ok=False count=0 recovered=False
+r=1 h=1 ov=1 ok=True count=1 recovered=True
+r=2 h=1 ov=1 ok=True count=2 recovered=True
+r=2 h=2 ov=2 ok=True count=2 recovered=True
+r=1 h=2 ov=1 ok=True count=2 recovered=True

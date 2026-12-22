@@ -1,0 +1,26 @@
+\begin{tikzpicture}[x=1mm,y=1mm,font=\sffamily\footnotesize,
+  every node/.style={inner sep=0pt},>=stealth]
+\definecolor{ink}{HTML}{193349}
+\definecolor{sea}{HTML}{006960}
+\fill[ink!7,rounded corners=2pt] (0,0) rectangle (120,-7);
+\node[anchor=west,text=ink] at (3,-3.5) {\bfseries Label generation};
+\node[anchor=east,text=ink] at (117,-3.5) {VOLE \enspace$\cdot$\enspace Banded OKVS \enspace$\cdot$\enspace Label hash};
+\node[text=ink] at (11,-11) {\bfseries Sender $Y$};
+\node[text=ink] at (79,-11) {\bfseries Receiver $X$};
+\node[anchor=east,text=ink] at (117,-11) {\bfseries Bits per item};
+\draw[ink!40] (11,-14) -- (11,-36) (79,-14) -- (79,-39);
+\foreach \h/\a/\b/\c/\msg/\cost/\w in {
+19/11/79/ink/Prefix encoding/29/15,
+27/79/11/sea/Private selection query/13.75/7.11,
+35/11/79/ink/Split syndrome reply/3.7615/1.946}{
+\draw[->,draw=\c,line width=.85pt] (\a,-\h) -- (\b,-\h);
+\fill[\c] (\a,-\h) circle (.65);
+\node[text=\c] at (45,2.7-\h) {\msg};
+\fill[ink!8] (88,1-\h) rectangle (103,3-\h);
+\fill[\c] (88,1-\h) rectangle (88+\w,3-\h);
+\node[anchor=east,text=\c] at (117,2-\h) {\cost};
+}
+\fill[sea!7,rounded corners=2pt] (45,-39) rectangle (113,-49);
+\node[text=sea] at (79,-42) {\bfseries Local recovery and intersection};
+\node[text=sea] at (79,-46) {$X$ outputs $X\cap Y$ without feedback};
+\end{tikzpicture}

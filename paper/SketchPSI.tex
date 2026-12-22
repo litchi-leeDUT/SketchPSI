@@ -1,0 +1,1300 @@
+% ESORICS 2027 working draft.
+\documentclass[runningheads,orivec]{llncs}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,booktabs,tikz}
+\usepackage{cite}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\scheme}{\textsc{SketchPSI}}
+
+\newcommand{\F}{\mathbb F}
+\newcommand{\R}{\mathbb Z}
+\newcommand{\wt}{\operatorname{wt}}
+\newcommand{\supp}{\operatorname{supp}}
+\newcommand{\TV}{\operatorname{TV}}
+\newcommand{\Adv}{\operatorname{Adv}}
+\newcommand{\sid}{\mathsf{sid}}
+\newcommand{\bits}{\{0,1\}}
+\newcommand{\Ex}{\mathbb E}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\HH}{\mathsf H}
+\newcommand{\lab}{\mathsf{Label}}
+\newcommand{\eprint}[1]{\href{https://eprint.iacr.org/#1}{IACR ePrint #1}}
+
+\spnewtheorem{claimthm}{Theorem}{\bfseries}{\itshape}
+\spnewtheorem{claimlem}[claimthm]{Lemma}{\bfseries}{\itshape}
+\spnewtheorem{claimcor}[claimthm]{Corollary}{\bfseries}{\itshape}
+\spnewtheorem{claimprop}[claimthm]{Proposition}{\bfseries}{\itshape}
+\spnewtheorem{claimdef}[claimthm]{Definition}{\bfseries}{\itshape}
+
+\newcounter{protocol}
+\begin{document}
+\title{SketchPSI: Reducing Return Traffic in Private Set Intersection}
+\titlerunning{SketchPSI}
+\author{Zhiyi Li \and Tianpei Lu\textsuperscript{*} \and Zhan Qin \and Bingsheng Zhang \and Yuejin Du \and Kui Ren}
+\authorrunning{Z. Li et al.}
+\institute{Zhejiang University\\
+  \textsuperscript{*}Correspondence: \email{lutianpei@zju.edu.cn}}
+\maketitle
+
+\begin{abstract}
+In many private set intersection protocols, the sender transmits a
+fingerprint of each pseudorandom label so that the receiver can identify
+matches locally. We show that, given only its own labels and no additional correlated
+setup state, the receiver needs at least 60 bits per item in a single
+fixed-length message for $2^{20}$ items per party and batch error at most
+$2^{-40}$. A public-coin code uses at most six additional bits for the
+entire batch. SketchPSI reduces communication by allowing the
+receiver to respond. The sender transmits only prefixes, from which
+the receiver predicts suffixes using its own labels. A private query
+and reply correct the few prediction errors, bringing the total for
+all three messages to 46.5115 bits per item. With an oblivious key-value store of rate
+$0.952$, SketchPSI sends 87.2\% fewer bytes than KKRT16 (ACM CCS~'16),
+51.8\% fewer than RR22 with Ribbon (ACM CCS~'22), and 56.0\% fewer
+than FastPSI (IEEE TDSC~'25) in same-host tests; the totals include setup and label generation.
+\keywords{Private set intersection \and Communication \and Sparse recovery}
+\end{abstract}
+
+\section{Introduction}
+In private set intersection (PSI), a receiver learns which of its
+items also belong to a sender. In contact discovery, for example, a user learns which
+contacts appear in a service's directory. Many protocols assign
+pseudorandom labels that agree on common items~\cite{kkrt,volepsi,rr,jit}. In protocols based
+on vector oblivious linear evaluation, smaller oblivious key-value
+stores reduce the communication needed for this step~\cite{rr,rb}.
+Even if label generation were free, the receiver would still have to
+determine which of its labels the sender holds. We call the exchange
+that resolves these matches the \emph{return}.
+
+Sending a fingerprint of each label lets the receiver compare locally,
+but one false match can change the output. For $n$ items per party
+and independent random $b$-bit fingerprints, a union bound over
+all cross-set pairs gives $n^2/2^b$. At $n=2^{20}$, this bound is
+$2^{-40}$ for $b=80$. Our baseline, Tag82, uses the same label generator
+as SketchPSI and sends sorted 82-bit fingerprints in one message.
+The two extra bits provide margin for other error sources. Tag82's
+sorted-list encoding uses 64 bits per item.
+To see how much a better code could save,
+we study the one-message setting in which the receiver has its labels
+but no additional correlated setup state.
+
+SketchPSI begins by sending only the prefixes. The receiver discards any prefix that matches none of its labels. Otherwise,
+it predicts the missing suffix from one local candidate and keeps
+all candidates for the final comparison. An incorrect prediction
+requires a prefix match between unrelated labels. For a fixed
+47-bit prefix, the expected number of such pairs is at most
+$n^2/2^{47}=2^{-7}$ at our parameters. Reconciliation sketches
+typically exploit a small set difference~\cite{minsky,edd}.
+Here even disjoint sets yield few prediction errors, since almost
+every prefix can be discarded.
+
+Asking the sender to complete individual prefixes would reveal
+which positions have candidates. SketchPSI encrypts the receiver's
+selection once and uses it to obtain linear checks on the selected
+suffixes. Subtracting the same checks on the predictions leaves
+the syndrome of the prediction errors. Decoding the suffix halves independently would locate the
+same error twice whenever both halves are wrong. Our split syndrome
+shortens the reply by reusing locations found in the low half, so the
+high-half decoder needs only the error values at those positions.
+Figure~\ref{fig:overview} shows how the communication is divided among
+the three messages.
+
+\begin{figure}[t]
+\centering
+\input{overview}
+\caption{SketchPSI at $n=2^{20}$. The three arrows account for
+46.5115 bits per item, including one 8-bit prefix index per batch.
+Label generation is charged separately.}\label{fig:overview}
+\end{figure}
+
+\paragraph{Contributions.}
+For $n=2^{20}$ items per party and batch error at most $2^{-40}$,
+we show that the optimal one-message length for isolated recovery
+lies between $60n$ and $60n+6$ bits. With three messages, SketchPSI
+uses 46.5115 bits per item including the private query and reply.
+With the same label generator, SketchPSI reduces return traffic by 27.33\%
+and total traffic by 12.99\% relative to Tag82. We establish a modular single-session theorem for one static semi-honest
+corruption, assuming joint simulation of labels and transcripts
+(Section~\ref{sec:security}).
+
+\section{Preliminaries}\label{sec:setting}
+\paragraph{One-sided PSI.}\label{sec:ideal}
+The receiver $X$ and sender $Y$ each hold $n$ distinct canonical
+identifiers. We also write $X,Y$ for their sets. Given public
+parameters $\mathsf{pp}$ including $n$, the ideal functionality returns
+\[
+ \mathcal F_{\rm PSI}(X,Y)=(o_X,o_Y)=(X\cap Y,\mathsf{none}).
+\]
+Only $X$ receives $I=X\cap Y$. The sender receives no output.
+An abort or a wrong intersection is a batch failure.
+
+\paragraph{Simulation.}
+We consider one session with at most one static semi-honest
+corruption, private authenticated links and no timing leakage.
+Inputs are fixed independently of the oracle tables and the parties'
+independent random tapes. For corrupted role $P$ with input $x_P$
+and honest peer $\bar P$, we compare the following experiments for
+the full protocol $\Pi$~\cite{lindell}.
+\[
+\begin{aligned}
+ \mathsf{Real}_P(X,Y)&=(\mathsf{View}^{\Pi}_P(X,Y),\mathsf{Out}^{\Pi}_{\bar P}(X,Y)),\\
+ \mathsf{Ideal}_P(X,Y)&=(\mathcal S_P(\mathsf{pp},x_P,o_P),o_{\bar P}).
+\end{aligned}
+\]
+Here $x_X=X$ and $x_Y=Y$. One efficient simulator per role must work
+for all fixed input pairs. The view includes input, coins, state,
+messages and oracle answers. Both experiments include the observer's
+oracle interactions during and after execution.
+
+\paragraph{Labels and private recovery.}
+The ideal label generator $\mathcal F_{\rm lab}$ assigns independent
+uniform 256-bit labels to distinct items and shares each common item's label
+between the parties. It gives $X$ and $Y$ their respective indexed labels $L_X$ and $L_Y$.
+Our implementation masks an oblivious key-value store (OKVS) with
+correlated shares from vector oblivious linear evaluation (VOLE).
+The OKVS encodes key-value pairs while hiding the keys. During the
+return, the receiver privately obtains linear checks and subtracts
+the corresponding checks on its predictions to obtain the error syndrome. Query privacy
+relies on decisional learning with errors (LWE)~\cite{regev}, which
+asks whether $(A,As+e)$ can be distinguished from a uniform pair.
+
+\section{Communication Lower Bound}
+\label{sec:lower}
+
+Even an unbounded decoder without privacy constraints must distinguish
+disjoint sets from those sharing one item and identify that item.
+To formalize these two cases, let $\mathcal U$ have size $U_0\ge 2n$. In both cases we
+draw a uniform $n$-subset $B$ of $\mathcal U$. In $D_j$ we then
+draw an $n$-subset $A$ uniformly subject to $|A\cap B|=j$, for
+$j\in\{0,1\}$. The encoder sends one fixed-length message computed
+from $B$ and its coins. Given $A$ and the message, the decoder
+must output $A\cap B$ without knowing $j$. All random tapes are
+independent of $(A,B)$, and the decoder has no further state
+correlated with $B$.
+
+The proof embeds a single test element in a random set. Since the
+decoder must identify the common element, even a rare false match
+places a constraint on how much the message reveals about membership.
+
+\begin{claimthm}[One-way batch recovery]\label{thm:oneway}
+Suppose the same encoder and decoder have average batch error at most
+$\delta$ under each of $D_0,D_1$. Write
+\[
+ p_*=1-\delta-\frac{(n-1)^2}{U_0-1},\qquad
+ q_*=\frac{\delta+n^2/U_0}{n}.
+\]
+If $0<q_*<p_*<1$, the message length $\ell$ satisfies
+\begin{equation}\label{eq:kl}
+ \ell\ \ge\ n\,d_2(p_*\Vert q_*)-
+             \log_2\frac{U_0^n}{(U_0)_n},
+\end{equation}
+where $d_2$ is binary relative entropy in bits and $(U_0)_n$
+denotes a falling factorial.
+\end{claimthm}
+
+\begin{proof}
+Let $W$ contain the message and all tapes, so $I(B;W)\le\ell$.
+Draw $Z$ uniformly from $B$. Test the joint law $(Z,W)$ against the
+product law by adjoining $n-1$ distinct uniform fillers outside
+$\{Z\}$ and accepting only if the decoder returns $\{Z\}$.
+Under the joint law, the probability that a filler hits another member
+of $B$ is at most $(n-1)^2/(U_0-1)$. Conditional on no hit, the
+test runs on $D_1$ and accepts with probability at least $1-\delta$.
+Under the product law, $A$ is independent of $(B,W)$ and intersects $B$
+with probability at most $n^2/U_0$. On disjoint inputs the probability
+of a singleton output is at most $\delta$. Given $A,W$, the test's
+distinguished element is uniform in $A$. Thus the two acceptance
+probabilities satisfy $p\ge p_*$ and $q\le q_*$. Data processing gives
+$I(Z;W)\ge d_2(p_*\Vert q_*)$.
+
+Independently order $B$ as $(B_i)_{i=1}^n$. Every $(B_i,W)$ has
+the law of $(Z,W)$. By conditional entropy subadditivity,
+$I(B;W)\ge\log_2(U_0)_n-nH(Z\mid W)$.
+Substitute $H(Z)=\log_2 U_0$ to obtain~\eqref{eq:kl}.
+\end{proof}
+
+\begin{claimcor}\label{cor:60}
+For $U_0=2^{256}$, $n=2^{20}$ and $\delta=2^{-40}$, one message
+requires at least $62{,}914{,}560=60n$ bits.
+\end{claimcor}
+\begin{proof}
+Here $1-p_*<2^{-39}$ and $q_*\le2^{-60}(1+2^{-176})$.
+Use $d_2(p\Vert q)\ge p\log_2(1/q)-h_2(p)$, where $h_2$ is
+binary entropy. We have $h_2(2^{-39})<41\cdot2^{-39}$ and
+$\log_2(1+2^{-176})<2^{-175}$. The last term of~\eqref{eq:kl}
+divided by $n$ is below $2^{-233}$ by summing
+$-\log_2(1-x)\le4x$ for $0\le x\le1/2$. Consequently the lower
+bound is within $0.000193$ bits of $60n$ from below. Since the message length is an integer,
+it must be at least $60n$.
+\end{proof}
+
+\begin{claimcor}[General parameters]\label{cor:general}
+For $0<q_*<p_*<1$, Theorem~\ref{thm:oneway} gives
+$\ell\ge n\,d_2(p_*\|q_*)-\log_2(U_0^n/(U_0)_n)\ge
+n[(1-2\delta)\log_2(n/(2\delta))-h_2(2\delta)]-n^2/(U_0\ln2)$ whenever
+$U_0\ge n^2/\delta$ and $\delta<1/4$. Hence
+$\ell\ge n\log_2(n/\delta)
+-O(n+n\delta\log_2(n/\delta)+n\,h_2(\delta)+n^2/U_0)$.
+\end{claimcor}
+
+\begin{claimprop}[A near-matching public-coin code]\label{prop:cover}
+With the parameters of Corollary~\ref{cor:60}, $60n+6$ bits suffice
+in one message. The error guarantee holds for every fixed pair
+of input sets of size $n$.\footnote{The lower bound need not apply when PSI
+setup supplies correlated state.}
+\end{claimprop}
+\begin{proof}
+Use public coins to sample $L=2^{60n+6}$ subsets with independent
+inclusion probability $\rho=2^{-60}(1-1/(4n))$. Send the index of
+the first subset covering $B$, with a default if none exists, and
+intersect the indicated subset with $A$. The no-cover probability
+is at most $e^{-L\rho^n}\le e^{-48}<2^{-62}$. On success, the index
+depends only on inclusion bits for $B$, so each nonmember from $A$
+is included with probability $\rho$. The union bound adds at most
+$n\rho=2^{-40}-2^{-62}$.
+\end{proof}
+
+\section{The SketchPSI Return Protocol}
+\label{sec:return}
+
+\paragraph{A three-item example.}
+Let the receiver hold $00|01$, $01|00$ and $11|11$, where the bar
+separates prefix and suffix. The sender reveals only the prefixes
+in the top row. Positions 0 and 1 have candidates. A dash denotes no candidate.
+\begin{center}
+\begin{tikzpicture}[x=1.65cm,y=.44cm,font=\small]
+\node[anchor=east] at (-.5,0) {Sender labels (prefix $\mid$ suffix)};
+\node[anchor=east] at (-.5,-1.4) {Predicted suffixes};
+\node[anchor=east] at (-.5,-2.8) {Recovered suffixes};
+\foreach \i/\a/\b/\c in {0/00/01/01,1/01/11/00,2/10/10/--}{
+\node at (\i,0) {$\a\mid\b$};
+\node at (\i,-1.4) {\c};
+}
+\foreach \i in {0,1}{
+\draw[->] (\i,.0-.47) -- (\i,-.94);
+\draw[->] (\i,-1.85) -- (\i,-2.32);
+}
+\node at (0,-2.8) {$01$};
+\node at (1,-2.8) {$11$};
+\node at (2,-2.8) {--};
+\node[anchor=west] at (1.03,-2.1) {\footnotesize$\oplus\,11$};
+\end{tikzpicture}
+\end{center}
+The selected suffixes give $01\oplus11=10$ and the predictions give
+$01\oplus00=01$. Their XOR is $11$. Assuming at most one error,
+the same discrepancy on odd positions locates it at position 1.
+Correcting $00$ to $11$ rules out $01|00$, leaving only $00|01$.
+We use field moments to handle multiple errors.
+
+\paragraph{Prefix encoding.}
+Write $\sigma$ for the 40-bit suffix and $\pi_t$ for prefix trial
+$t$. Trials $0$--$3$ use disjoint 47-bit slices outside the suffix,
+while trials $4$--$9$ use 47-bit hashes in independent domains on full labels.
+Elias--Fano encoding ($\mathsf{EF}$)~\cite{ef} groups sorted prefixes
+by their top 20 bits. Unary bucket counts cost $2n$ bits, so the
+27-bit remainders and trial byte bring the total to $29n+8$ bits.
+
+\paragraph{Split syndrome.}
+Write $u=(l,h)\in K^2$ for the two suffix halves, where
+$K=\F_{2^{20}}$ uses $z^{20}+z^3+1$. We use eight low moments
+to locate errors. At these positions the high half needs only
+the error values, allowing us to use four high moments.
+Identify $0\le i<n$ with its binary expansion in $K$ and set $i^0=1$.
+\begin{equation}\label{eq:syn}
+ f_i(u)=\big((l i^j)_{j=0}^{7},(h i^j)_{j=0}^{3}\big)\in K^{12}.
+\end{equation}
+Let $u_i$ be the sender suffix at sorted position $i$.
+For each matching prefix ($p_i=1$), $X$ predicts $\widehat u_i$
+from its first local candidate. Adding the predicted checks to
+$B^\top p$ interpreted in $K^{12}$ gives
+\begin{equation}\label{eq:error}
+ S=\sum_{i:p_i=1} f_i(u_i+\widehat u_i).
+\end{equation}
+Protocol~\ref{fig:flow} uses the private query of Section~\ref{sec:parity}
+to retrieve $B^\top p$. On success the decoder returns $d_i=u_i+\widehat u_i$.
+$X$ tests every candidate and sends no feedback, even on failure.
+
+\begin{figure}[t]
+\centering\small
+\refstepcounter{protocol}\label{fig:flow}%
+\hrule\smallskip
+\textbf{Protocol \theprotocol\quad $\mathsf{Return}(L_X,L_Y)$}\hfill
+$n=2^{20}$\par
+\smallskip\hrule\smallskip
+$\begin{array}{@{}r@{\quad}l@{}}
+\textbf{Input}& L_X=(\ell_x)_{x\in X},\quad L_Y=(\ell_y)_{y\in Y}.\\[2pt]
+Y & t\gets\min\{j\in\{0,\ldots,9\}:|\{\pi_j(\ell_y):y\in Y\}|=n\}
+\quad(\min\varnothing:\text{ abort}).\\
+ & ((a_i,u_i))_{0\le i<n}\gets\mathsf{Sort}_{\rm prefix}((\pi_t(\ell_y),\sigma(\ell_y))_{y\in Y}).\\
+Y\to X & (t,w),\quad w=\mathsf{EF}((a_i)_i)\\[3pt]
+X & (a_i)_i\gets\mathsf{EF}^{-1}(w),\quad A_i\gets\{x\in X:\pi_t(\ell_x)=a_i\}.\\
+ & p_i\gets[A_i\ne\varnothing],\quad
+ \widehat u_i\gets\sigma(\ell_{\mathsf{first}(A_i)})\ \text{if }p_i=1,\ \text{else }0.\\
+ & (q,s)\gets\mathsf{Query}(p).\\
+X\to Y & q\\[3pt]
+Y & B_{i,*}\gets\mathsf{bits}(f_i(u_i))\in\F_2^{240},\quad R\gets\mathsf{Reply}(B,q).\\
+Y\to X & R\\[3pt]
+X & I_p\gets\{i:p_i=1\},\quad S\gets\mathsf{Decode}(s,p,R)+\sum_{i\in I_p} f_i(\widehat u_i).\\
+ & (d_i)_{i\in I_p}\gets\mathsf{SplitRecover}(S,I_p)\quad\text{(Lemma~\ref{lem:split})}.\\
+\textbf{Output} & X:\ \bigcup_{i\in I_p}\{x\in A_i:\sigma(\ell_x)=\widehat u_i+d_i\},
+ \qquad Y:\ \text{no output}.
+\end{array}$
+\par\smallskip\hrule
+\end{figure}
+
+\paragraph{Recovery.}
+Let $E_l$ contain the selected positions with incorrect low halves
+and $E_h$ those with only an incorrect high half. Write $r=|E_l|$
+and $h=|E_h|$. Recovering a high-half error takes one moment if its position is
+known and two if the decoder must also locate it.
+
+\begin{claimlem}[Split recovery]\label{lem:split}
+Given the correct syndrome in~\eqref{eq:error}, the decoder recovers
+all selected suffixes whenever $r+2h\le4$.
+\end{claimlem}
+\begin{proof}
+The first $2t$ moments of $t$ distinct positions with nonzero
+amplitudes determine all positions and amplitudes. The leading
+$t$-by-$t$ Hankel matrix is $V\operatorname{diag}(d_a)V^\top$,
+with $V$ Vandermonde, and is invertible. Larger trial orders are
+singular. Solve for the order-$t$ recurrence, find its roots among
+the selected positions, and solve for the amplitudes. A zero syndrome
+gives empty support under the stated bound.
+
+Since $r\le4$, the eight low moments suffice to locate $E_l$.
+For each $a\in E_l$ we replace the high sequence by $s'_j=s_{j+1}-a s_j$. This removes
+the contribution at $a$ and rescales other positions by a nonzero
+factor. The remaining $4-r$ moments locate the $h$ new positions
+when $2h\le4-r$. The original high moments recover the high
+amplitudes on $E_l\cup E_h$ since $r+h\le4$.
+\end{proof}
+
+\paragraph{Failure probability for arbitrary intersection sizes.}
+
+For the analysis, first draw independent labels for distinct inputs.
+Full-label collisions among at most $2n$ draws have probability below
+$2^{-215}$. We can defer sampling a rehash trial on a fresh label
+until it is needed. Equivalently, in a collision-free coupling,
+assign independent trial outputs to distinct inputs in advance.
+
+\begin{claimlem}[Candidate errors]\label{lem:witness}
+For the batch of $n$ items, set $\lambda=n^2/2^{47}$ and $i_j=\max\{0,5-2j\}$. Except for
+the full-label coupling event, the probability that the predictions
+cannot be corrected is at most
+\begin{equation}\label{eq:cap}
+ p_S=\sum_{j=0}^3
+ \frac{\lambda^{i_j+j}2^{-20j}}{i_j!\,j!}.
+\end{equation}
+The probability of exhausting all trials is at most $2^{-80}$.
+An incorrect match after successful correction has probability at
+most $2^{-47}$.
+\end{claimlem}
+\begin{proof}
+Each trial has sender collision probability at most
+$\binom n2 2^{-47}<2^{-8}$. Disjoint slices and independent
+hash domains yield the $2^{-80}$ bound for exhausting all trials.
+After exposing sender labels and their trial values, the winning
+trial is fixed. Each distinct wrong position has a distinct
+nonmember witness. For a specified witness, a prefix hit has
+probability at most $n/2^{47}$, and a high-only error also requires
+a matching low half with probability $2^{-20}$. Specified distinct
+nonmember witnesses are independent. When $r+2h\ge5$, choose
+$j=\min(h,3)$ high-only witnesses and $i_j$ low-error witnesses.
+A union bound over at most $n^{i_j+j}/(i_j!\,j!)$ choices gives
+\eqref{eq:cap}. A false match after correct recovery requires both
+the 47-bit prefix and the 40-bit suffix to match, giving
+$n^2 2^{-87}=2^{-47}$ without conditioning on recovery success.
+\end{proof}
+
+At $n=2^{20}$ we have $\lambda=2^{-7}$ and $p_S<0.268\cdot2^{-40}$.
+The factor $2^{-20j}$ arises because all $j$ high-only errors
+require a match in the low half.
+
+\section{Private Sparse Error Correction}
+\label{sec:parity}
+
+\paragraph{Query encryption.}
+All 240 parities share one LWE encryption of the selection, but each
+inner product needs its own decoding hint. An extra bit per hint
+coordinate would cost $240\cdot1824$ reply bits, so we round both
+queries and hints.
+Let $q_L=2^{16}$ and $d=1824$. We first analyze a fresh uniform
+public matrix $A\in\R_{q_L}^{n\times d}$ independent of the labels.
+Section~\ref{sec:security} accounts for generating $A$ with public
+ideal permutations.
+The receiver draws $s\in\{-1,0,1\}^d$ and
+$e\in\{-1,0,1\}^n$ with independent uniform entries. It computes
+\[
+ b=As+e+2^{15}p \pmod {2^{16}}.
+\]
+The shift by half the modulus turns a binary inner product into
+one of two values, $0$ or $2^{15}$, before noise. To save query bits,
+the receiver quantizes the first $n/4$ entries with step $g=8$
+(13 bits) and the remaining entries with step $g=4$ (14 bits). Each coordinate has
+its own uniform public offset $u\in\{0,\ldots,g-1\}$ and independent
+fair tie bit $v$. The receiver sends the index
+\[
+ k=\left\lfloor (b_i+u+g/2-1+v)/g\right\rfloor
+     \bmod (q_L/g).
+\]
+The sender lifts it to $\widetilde b_i=gk-u$ in $\R_{q_L}$.
+For fixed $b_i$, the signed error $\eta_i=\widetilde b_i-b_i$
+has mass $1/(2g)$ at each endpoint $\pm g/2$ and $1/g$ at
+each interior integer. This distribution is independent of $b_i$
+when averaging over the offset and tie bit.
+
+\paragraph{Reply and decoding.}
+Each nonzero coefficient adds noise to the column sum.
+For each column $j$ of $B$, the sender complements the bits in
+each region where ones form a strict majority. The resulting column
+$c_j$ has at most $131{,}072$ ones in the coarse region and $393{,}216$
+in the fine region. Along with two flags recording these choices,
+the sender transmits
+\begin{align*}
+ t_j&=c_j^\top\widetilde b\pmod {q_L},&
+ H_j&=A^\top c_j\pmod {q_L},
+\end{align*}
+where $t_j$ uses 16 bits and $H_j$ is quantized entrywise to 9 bits.
+For each entry $H$ the sender uses a fresh independent uniform
+offset $u'\in[0,127]$ and sends $\lfloor(H+u'+64)/128\rfloor\bmod512$.
+The receiver multiplies by 128 and subtracts $u'$. The lifted error $\xi$ is uniform
+on the integers $[-63,64]$. All public randomness is derived from
+separate session domains.
+
+For the lifted hint $\widetilde H_j=H_j+\xi_j$, subtracting
+$\widetilde H_j^\top s$ cancels $c_j^\top As$ in the answer.
+The receiver rounds $t_j-\widetilde H_j^\top s$ to the nearer of
+$0$ and $2^{15}$ on the modular circle. It then XORs the selection parity
+of each complemented region into the result. Rounding is correct whenever $|N_j|<2^{14}$, where
+\begin{equation}\label{eq:noise}
+ N_j=c_j^\top(e+\eta)-\xi_j^\top s .
+\end{equation}
+The 480 flag bits let us bound the two contributions to the noise
+separately. A single complement per column would leave the weight
+in the coarse region uncontrolled. Since all columns share the same
+secret, we bound the noise in each column separately and apply a
+union bound over the 240 columns.
+\begin{claimlem}[Rounding]\label{lem:round}
+The probability that any of the 240 parities is decoded incorrectly
+is less than $2^{-49}$ in the independent randomness model.
+\end{claimlem}
+\begin{proof}
+Fix the selection, unrounded public matrix and check columns,
+leaving the secret, errors and domain-separated dithers random.
+Conditioning further on the unrounded inputs shows that the dither
+errors have the laws above independent of those inputs. Put
+\begin{align*}
+ T(x)&=(1+2\cosh x)/3,\\
+ F(x)&=T(x)\cosh(x)\cosh^2(x/2),\\
+ C(x)&=F(x)\cosh(2x),\\
+ H(x)&=\tfrac1{128}\textstyle\sum_{a=-63}^{64}T(ax).
+\end{align*}
+These are respectively the ternary moment generating function,
+the fine and coarse per-row factors including $e$, and the factor
+for a hint error times a ternary secret. Independence within
+one column and the region weight bounds give, for $x=49/10000$,
+\begin{align*}
+ \Pr[\exists j:\ |N_j|\ge2^{14}]
+ &\le480\,e^{-2^{14}x} F(x)^{393216}\\
+ &\quad{}\cdot C(x)^{131072} H(x)^{1824}<2^{-49}.
+\end{align*}
+The factor 480 covers both tails of all 240 columns. Bounding the
+positive series for $\cosh$ and using a lower partial sum for the
+exponential denominator gives a base-two log bound near $-49.4180$.
+\end{proof}
+
+Recovery can fail either because the checks decode incorrectly or
+because the prediction errors exceed the decoder's capacity. We now
+combine these probabilities with the collision bounds.
+
+\begin{claimthm}[Interactive return]\label{thm:return}
+At $n=2^{20}$ the three return messages cost at most $48{,}770{,}824$
+bits in total. On each distribution in Theorem~\ref{thm:oneway}
+with $U_0=2^{256}$ the protocol recovers the batch with error probability below $2^{-40}$.
+The same error target holds for any fixed intersection size when
+distinct input elements receive independent random labels.
+\end{claimthm}
+\begin{proof}
+The prefix costs $29n+8$ bits. The query costs
+$13n/4+14(3n/4)=13.75n$ bits. The reply costs
+\[
+ 64\left\lceil240(2+9d+16)/64\right\rceil
+ =3{,}944{,}192\ \text{bits}.
+\]
+By Lemmas~\ref{lem:split}--\ref{lem:round}, a union bound over
+prefix exhaustion, uncorrectable predictions, false matches, rounding
+errors and full-label collisions gives error probability below $2^{-40}$. For the without-replacement laws $D_0,D_1$,
+condition the independent labeling experiment on distinct labels
+for distinct items. This multiplies the bound by at most
+$(1-2^{-215})^{-1}$, leaving it below $2^{-40}$. Including the 13.75 query bits,
+the cost is 46.5115 bits per item, compared with the one-message lower
+bound of 60 bits in Corollary~\ref{cor:60}.
+\end{proof}
+
+\section{Efficient Label Generation}
+\label{sec:front}
+
+Theorem~\ref{thm:return} accounts for communication once both parties
+hold their labels. To reduce the cost of obtaining them, our prototype
+encodes receiver identifiers in a banded OKVS and uses VOLE to mask
+the table while preserving agreement on common inputs. The QA-SD
+construction in Section~\ref{sec:qa} supplies these correlations.
+The three return messages depend only on the labels and fresh randomness.
+For end-to-end security, the resulting label generator must satisfy
+the joint simulation conditions in Section~\ref{sec:security}.
+
+Use $F=\F_{2^{64}}$ with polynomial $x^{64}+x^4+x^3+x+1$.
+This field is separate from the 20-bit locator field $K$ and
+the ring of integers modulo $2^{16}$ used by the query.
+Let $\Delta\in F^2$ be the sender's secret. A correlation for $m$
+table cells gives $X$ a vector $U\in F^m$ and an array $C\in(F^2)^m$.
+The sender holds $\Delta$ and $D\in(F^2)^m$, with
+\begin{equation}\label{eq:vole}
+                  D_i=C_i+U_i\Delta.
+\end{equation}
+Both lanes use the same $U_i$. We require that $X$'s setup view
+hide $\Delta$ and that $Y$'s setup view admit a hybrid with a
+uniform mask $U$ independent of that view. This is a requirement
+on the joint distribution, beyond correctness of~\eqref{eq:vole}.
+
+\paragraph{Online evaluation.}
+The parties agree on the OKVS parameters and XOR two independent
+128-bit contributions to obtain $\sid$. Each party hashes its items
+to 256-bit digests. For each digest $z$, session-bound random-oracle
+outputs specify a binary band row $L_z$ and an independent uniform
+value $h_z\in F$. The receiver solves
+$L_z P=h_z$ for its digests over $F$, setting free variables to
+zero. If the matrix lacks full row rank, the receiver aborts. Otherwise
+it sends $W=P+U$ at 64 bits per cell. The sender forms $D'=D+W\Delta=C+P\Delta$.
+
+For a session-bound hash $\lab$ with distinct framing, the two
+parties compute
+\begin{align*}
+ \ell_X(z)&=\lab(\sid,z,L_z C),\\
+ \ell_Y(z)&=\lab(\sid,z,L_z D'+h_z\Delta).
+\end{align*}
+For a shared input, $L_zP=h_z$, so the two terms involving
+$\Delta$ cancel and the hash arguments coincide. For $z$ outside the
+receiver set, the sender's last argument equals
+$L_zC+(L_zP+h_z)\Delta$. The explicit digest binding distinguishes
+queries even when two intermediate values coincide.
+
+\paragraph{Rank failure.}
+To solve the table in parallel, we divide the $m$ columns into $b=4$ equal segments. Within a segment,
+a row starts at a 64-column boundary and covers $w$ consecutive
+columns, with independent fair bits and no forced endpoint. There
+are $M=m/64-b(w/64-1)$ legal starts. For each item, rejection sampling
+on a 64-bit word selects one legal start uniformly and independently.
+Separate parts of the accepted 512-bit block give the right side
+and up to 384 coefficient bits. A distinct domain supplies extra bits.
+Each segment admits forward elimination in ascending start order
+followed by back substitution. Pivots created earlier cannot extend
+past the current right endpoint. The four column ranges are disjoint.
+To bound the abort probability, we look for the smallest group of
+dependent rows. Its bands must overlap in a connected interval,
+which lets us count possible dependencies one window at a time.
+
+\begin{claimprop}[Segmented rank]\label{prop:rank}
+For $0<s\le1$, define
+\[
+ a_s=\frac{ns^2}{2(1+s)M^2},\qquad
+ g_s=s\left(\frac{128}{2+s}-\frac nM\right).
+\]
+The probability of row-rank failure is at most
+\begin{equation}\label{eq:rank}
+ M(1+s)^{64-w}\left(1+\sqrt{\pi/a_s}\right)
+ \exp\!\left(\frac{\min(0,g_s)^2}{4a_s}\right).
+\end{equation}
+\end{claimprop}
+\begin{proof}
+A minimal binary row dependency lies in one segment and has
+connected band intervals. If its starts span $D$ allowed values,
+the envelope width is $w+64(D-1)$. Conditional on the starts,
+each connected choice spanning this envelope has uniform XOR
+over its columns. With $k$ rows in the window, the union bound gives
+$\min(1,2^{k-w-64(D-1)})\le(1+s)^{k-w-64(D-1)}$.
+Averaging over $k\sim\mathrm{Bin}(n,D/M)$ gives a factor
+$(1+sD/M)^n$. There are at most $M$ windows for each $D$.
+Using $\ln(1+z)\le z-z^2/(2(1+s))$ for $0\le z\le s$ and
+$\ln(1+s)\ge2s/(2+s)$ gives the sum of $e^{-a_sD^2-g_sD}$
+times $M(1+s)^{64-w}$. Replacing positive $g_s$ by zero and completing the square leaves
+a Gaussian sum bounded by its peak plus its integral.
+\end{proof}
+
+We report the OKVS rate $n/m$~\cite{rb} to three decimal places.
+At $n=2^{20}$, rates $0.952$ and $0.921$ correspond to
+$(m,w,M)=(1{,}101{,}056,640,17{,}168)$ and
+$(1{,}137{,}920,384,17{,}760)$, respectively. Substituting
+$s=.097$ and $.170$, respectively, with $\pi\le22/7$ and
+$\log_2 e\le1.45$, gives base-two log bounds of about $-53.04$
+and $-49.25$. We use $p_R=2^{-47}$ for both rates.
+
+\subsection{Conditional QA-SD Backend}\label{sec:qa}
+
+To supply a mask for every table cell, our prototype expands two
+weight-384 vectors using techniques from oblivious transfer (OT) extension and correlation
+generation~\cite{iknp,alsz,compress,silent}. It matches each sampled
+support to public buckets and uses punctured trees to share the
+entries~\cite{dpf,water,half} (Appendix~\ref{app:qa}). Only this instantiation requires the following assumption.
+
+Let $G=(\R/3\R)^{13}$, $N=|G|=1{,}594{,}323$, and $R=F[G]$.
+Let $e_0,e_1\in R$ be independent. Each has a uniform size-$t$
+support with $t=384$ and independent uniform nonzero entries.
+For $a,u$ uniform and independent in $R$, define
+$\Adv_{\mathrm{QA}}$ as the distinguishing advantage between
+\begin{equation}\label{eq:qa}
+       (a,e_0+a*e_1)\quad\text{and}\quad(a,u),
+\end{equation}
+where $*$ is group convolution. This is the index-two form of
+decisional quasi-abelian syndrome decoding (QA-SD)
+\cite[Definition~2.7]{qa}. Table~4 of that work evaluates a different field size (128 bits)
+and regular noise; the cryptanalysis of
+Bouillaguet et al.~\cite{qa-analysis} does not provide an estimate
+for our distribution. We chose a 64-bit field and irregular supports
+of weight 384 to limit communication and latency. In the absence of a concrete estimate for this distribution, we leave $\Adv_{\rm QA}$
+symbolic and assign no bit-security level to these parameters.
+
+Let $\omega=\mathtt{0x19c9369f278adc02}$ in $F$, so that
+$\omega^2+\omega=1$. Define $T_{ij}=\omega^{\langle i,j\rangle}$
+using ternary digit vectors and exponents modulo three.
+Orthogonality gives $T^2x=(x_{-i})_i$ since $N$ is odd, $N=1$ in $F$. Also $T(a*e)=(Ta)\odot(Te)$, where $\odot$
+denotes coordinatewise multiplication. Thus $\alpha=Ta$ is uniform.
+For projection $\pi_m$ onto the first $m$ coordinates, the parties
+apply the same linear maps to both lanes of their shares,
+preserving~\eqref{eq:vole}, and set
+\begin{equation}\label{eq:spectral}
+        U=\pi_m\big(Te_0+\alpha\odot Te_1\big).
+\end{equation}
+
+\begin{claimlem}[Direct use of transform coordinates]\label{lem:qa}
+Any test of $(\alpha,U)$ against a uniform independent length-$m$
+mask gives a test of~\eqref{eq:qa} with the same advantage before
+public-tape simulation costs.
+\end{claimlem}
+\begin{proof}
+On input $(a,s)$ send $(Ta,\pi_m Ts)$ to the test. In the real
+case this is~\eqref{eq:spectral}. In the uniform case the bijection
+followed by an equal-fiber projection gives the required independent
+mask. Only one challenge is used.
+\end{proof}
+
+\section{Security Analysis}
+\label{sec:security}
+
+Since a party can check the return against earlier oracle answers,
+simulating $\mathsf{Real}_P$ in $\mathsf{Ideal}_P$ for $\mathcal F_{\rm PSI}$
+(Section~\ref{sec:setting}) requires joint simulation of labels and transcripts.
+We allow $Q\le2^{64}$ external classical oracle queries in total.
+We model framed hashes as programmable random oracles and public
+permutations as a programmable ideal cipher with forward and inverse
+access under all keys. The prototype uses SHA-256, SHA-512 and AES-128
+and draws private coins from the system RNG. The proof assumes
+idealized oracles and independent uniform private tapes.
+
+Let $\Adv_{\rm DDH}$ denote the advantage for one P-256 decisional Diffie--Hellman
+challenge and $\Adv_{\rm QA}$ the advantage in~\eqref{eq:qa}.
+The LWE advantage $\Adv_{\rm LWE}$ compares
+$(A_0,A_0s_0+e)$ with $(A_0,u_0)$
+for a uniform $A_0$ with $n$ rows and 1,774 columns modulo $2^{32}$,
+an independent uniform ternary secret and errors, and an independent
+uniform $u_0$. The dimension and noise law follow the parameter
+family in FrodoPIR~\cite[Section~5]{frodo}. Each reduction includes the cost of simulating the other components.
+
+\subsection{Simulation of the Full Protocol}
+\label{sec:rli}
+\begin{claimdef}[Joint label simulation]\label{def:lab}
+Let $V_P$ be the view through label generation. There must be a coupling of honest label generation with $\mathcal F_{\rm lab}$ in which the probability of abort or
+mismatch in either indexed label family is at most
+$\delta_{\rm LG}^{\rm corr}$. The coupling includes the agreed public state and preserves fresh return randomness.
+For each role, one efficient sampler with $\mathsf{pp}$ must match
+the following real distributions for every fixed input pair and
+admissible observer, up to the stated distinguishing advantages.
+
+\emph{(X)} From $X,I$ simulate $(V_X,L_X,M_Y)$ at cost $\eps_X$.
+The unindexed sender multiset $M_Y$ combines the receiver labels
+of $I$ with $n-|I|$ fresh independent uniform labels. No sender
+indices or sender-only inputs are supplied.
+
+\emph{(Y)} From $Y$ alone simulate $(V_Y,L_Y)$ at cost $\eps_Y$.
+
+Both comparisons include external queries with the same oracle
+state through the return and later queries, as well as the
+prescribed fresh coins and public tapes. Costs exclude the common
+correctness event and the privacy exception of probability at most
+$\delta_{\rm LG}^{\rm priv}$; global oracle couplings are charged
+separately.
+\end{claimdef}
+
+\begin{claimthm}[Modular one-session bound]\label{thm:psi}
+In the model of Section~\ref{sec:setting}, let $n=2^{20}$ and
+$Q\le2^{64}$. Suppose label generation satisfies
+Definition~\ref{def:lab} in the coupled oracle experiment and is
+followed by Protocol~\ref{fig:flow} with local decoding and no feedback.
+Set $p_{\rm LG}=\delta_{\rm LG}^{\rm corr}+\delta_{\rm LG}^{\rm priv}$
+and let $\eps_H$ bound separate global oracle, representation and
+collision events, including the full-label collision coupling. For each $P\in\{X,Y\}$ there is an efficient
+$\mathcal S_P$ such that every admissible observer distinguishes
+$\mathsf{Real}_P$ from $\mathsf{Ideal}_P$ for $\mathcal F_{\rm PSI}$
+with advantage at most
+\begin{align}
+ &\max\{\eps_X,\eps_Y+\Adv_{\rm LWE}\}+\eps_H
+   +p_{\rm LG}+p_{\rm ret},\label{eq:mainbound}\\
+ &p_{\rm ret}=p_S+2^{-80}+2^{-47}+2^{-49}.\nonumber
+\end{align}
+\end{claimthm}
+
+\begin{proof}
+Replace the honest output by $o_{\bar P}$ before changing the query,
+since a uniform query need not decode correctly. Coupling both label
+families costs $\delta_{\rm LG}^{\rm corr}$ and the return adds
+$p_{\rm ret}$ apart from collisions in $\eps_H$. A zero coefficient
+on a sender-only digest affects privacy but preserves agreement.
+
+\emph{Corrupted receiver.}
+Given $\mathsf{pp},X,I$, $\mathcal S_X$ samples $(V_X,L_X,M_Y)$ by (X) and continues with the receiver's
+prescribed coins. With the same oracles, $M_Y$ determines prefix
+search (including abort), sorting and, given the query, complements
+and reply. Distinct prefixes fix the order independently of sender
+indices. Thus (X) covers the entire continuation.
+
+\emph{Corrupted sender.}
+Since $\mathcal S_Y$ lacks $I$, first hide the selection while
+the labels and setup are still real. Reduce the LWE
+challenge modulo $2^{16}$, append 50 fresh uniform columns $R_0$ and
+sample an independent ternary vector $s'$ of length 50. For challenge
+right side $y_0$, use
+\[
+ A=[A_0\bmod 2^{16}\mid R_0],\qquad
+ y=(y_0\bmod 2^{16})+R_0s'.
+\]
+Install the public matrix at its counter inputs before answering
+queries in that domain, as in Appendix~\ref{app:ledger}.
+Projection is an equal-fiber ring homomorphism. This gives exactly the
+unshifted real distribution or the conditional uniform distribution.
+Add the selection shift and quantize. For fixed offsets and tie bits,
+each index has exactly $g$ preimages, so in the uniform case every
+query coordinate is independent of the selection. This replaces the
+receiver's query by a uniform query. The cost is $\Adv_{\rm LWE}$.
+
+Given only $\mathsf{pp},Y$ and $\mathsf{none}$, $\mathcal S_Y$ now uses (Y), draws the uniform quantized query and computes the
+response from the simulated sender state and $L_Y$. Local decoding
+produces no further message. Taking the larger of the two bounds
+gives~\eqref{eq:mainbound}.
+\end{proof}
+
+\subsection{Instantiation with the Fixed-Weight Generator}
+\begin{claimlem}[Conditional label instantiation]\label{lem:labgen}
+At $n=2^{20}$, subject to the setup comparisons in
+Appendix~\ref{sec:setup} and the public and hidden oracle couplings
+in Appendix~\ref{app:ledger}, the generator of Section~\ref{sec:front}
+satisfies Definition~\ref{def:lab} in the stated oracle models with
+\begin{align*}
+ \delta_{\rm LG}^{\rm corr}&=p_R+p_H+p_B,\\
+ \delta_{\rm LG}^{\rm priv}&=n/2^{64}+Q/2^{128},\\
+ \eps_X&=0,\qquad \eps_Y=\Adv_{\rm DDH}+\Adv_{\rm QA}.
+\end{align*}
+After the oracle comparisons, the receiver simulation incurs only
+statistical losses, hence $\eps_X=0$.
+\end{claimlem}
+\begin{proof}
+Rank, placement and overflow failures give $\delta_{\rm LG}^{\rm corr}$.
+Equation~\eqref{eq:vole} ensures agreement on common digests.
+Distinct digests give distinct oracle inputs. Digest collisions
+and oracle coupling failures enter $\eps_H$.
+
+For (X), the comparisons through L3 in Appendix~\ref{app:games}
+sample the visible setup without $\Delta$. Only the coupling to
+the real oracle tables uses the hidden values. For each
+sender-only digest $z$, fix the receiver's equations and $L_z$ in
+the independent experiment. The unused $h_z$ is uniform, so a
+union bound bounds the probability that $L_zP+h_z=0$ by $n/2^{64}$.
+Otherwise each indexed label query fixes at most one two-lane
+$\Delta$. With independent dummy labels the visible experiment
+does not use $\Delta$, giving $Q/2^{128}$ for a first hit over
+the entire interaction. L4 thus supplies $M_Y$.
+
+For (Y), S1 replaces unselected OT pads and simulates corrections
+jointly with later messages using the same shares (Appendix~\ref{sec:setup}).
+Given the public tapes the simulated setup is independent of both
+supports. S2 thus applies Lemma~\ref{lem:qa} to $P+U$ with the same
+public multiplier. In S3 the sender derives $L_Y$ from its view.
+The computational cost is $\Adv_{\rm DDH}+\Adv_{\rm QA}$.
+For the specific label generator, the first hidden-label query is
+covered by $\delta_{\rm LG}^{\rm priv}$ and is counted only once.
+\end{proof}
+
+\paragraph{Statistical loss.}
+For $Q\le2^{64}$, applying Lemma~\ref{lem:labgen} and
+Appendix~\ref{app:ledger} to Theorem~\ref{thm:psi} gives
+\begin{equation}\label{eq:budget}
+ \Adv_{\rm DDH}+\Adv_{\rm QA}+\Adv_{\rm LWE}+0.363\cdot2^{-40}.
+\end{equation}
+The bound on honest batch failure is below $0.300\cdot2^{-40}$.
+These bounds assume the stated oracle couplings and event counts. All three advantages remain symbolic.
+
+\section{Performance Evaluation}\label{sec:eval}
+\paragraph{Testbed.}
+The receiver ran in a Linux container on an i7-12700H, and the sender
+ran on a Core Ultra 7 265KF under Ubuntu. We ran 110 rate-limited
+sessions with 128 common items and no injected loss, repeating each
+configuration five times. We used four workers where supported and
+one channel for KKRT16. The relay added 20\,ms each way
+(46.3\,ms RTT at 100\,Mbps). Receiver time includes protocol
+setup and excludes input preparation, connection setup, disk
+writes and verification. We count application bytes in both directions and
+give the OKVS rate in parentheses after \scheme{}.
+
+\begin{table}[tb]
+\caption{Total communication (bits per item, both directions) and median
+receiver time (seconds, five runs) on the 10\,Mbps relay.}
+\label{tab:mainwifi}
+\centering
+\small\setlength{\tabcolsep}{2.0pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{$2^{16}$} & \multicolumn{2}{c}{$2^{18}$}
+& \multicolumn{2}{c}{$2^{20}$}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Protocol & b/item & Time & b/item & Time & b/item & Time\\
+\midrule
+KKRT16 & 883.2 & 5.971 & 910.3 & 24.127 & 914.3 & 96.427\\
+RR22 Baxos & 285.9 & 2.309 & 263.0 & 7.383 & 255.2 & 27.524\\
+RR22 Ribbon & 275.3 & 2.238 & 251.1 & 7.096 & 242.9 & 26.235\\
+\midrule
+\scheme{} (0.952) & 228.7 & 2.677 & 140.7 & 5.143 & 117.1 & 14.726\\
+\scheme{} (0.921) & 231.0 & 2.657 & 142.9 & 5.027 & 119.4 & 14.608\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Scaling with set size.}
+For $2^{16}$ items, SketchPSI (OKVS rate $0.952$) sends fewer bits than Ribbon but takes
+19.6\% longer than Ribbon. As more items share the reply, median time is 27.5\%
+below Ribbon's at $2^{18}$ and 43.9\% below at $2^{20}$ (Table~\ref{tab:mainwifi}).
+At the latter size we send 54.11\%, 51.77\% and 87.19\% fewer bits than
+Baxos, Ribbon and KKRT16, respectively.
+
+\begin{table}[tb]
+\caption{Return ablation with the same label generator ($n=2^{20}$,
+OKVS rate $0.952$). Savings are Tag82 time minus SketchPSI time within each pair.}
+\label{tab:matched}
+\centering\small\setlength{\tabcolsep}{5.0pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{Receiver time (s)} &\multicolumn{3}{c}{Paired time savings (ms)} & \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}
+Link & Tag82 & SketchPSI & Median & Min & Max & $>0$\\
+\midrule
+100 Mbps & 3.907 & 3.786 & $-53$ & $-233$ & $+209$ & 2/5\\
+40 Mbps & 5.808 & 5.535 & $+273$ & $+99$ & $+297$ & 5/5\\
+20 Mbps & 9.306 & 8.574 & $+732$ & $+507$ & $+1125$ & 5/5\\
+10 Mbps & 16.446 & 14.726 & $+1753$ & $+1542$ & $+2012$ & 5/5\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Return ablation.}\label{sec:opt}
+To isolate the effect of the return, we compare SketchPSI with
+Tag82 using the same label generator. Under ideal labeling, Tag82's
+false-match probability is at most $2^{-42}$. At OKVS rate $0.952$,
+the two protocols exchange the same 9,255,106 bytes before the return.
+SketchPSI reduces the return from 8,388,608 to 6,096,353 bytes,
+saving 27.33\% on the return and 12.99\% overall (12.78\% at rate
+$0.921$). SketchPSI was faster in all 15 paired trials at 10--40\,Mbps.
+At 100\,Mbps its median time was lower, yet it was faster in only
+two of five pairs (Table~\ref{tab:matched}).
+
+Reusing error locations reduces the number of moments from 16 to 12 and saves 2.75\%
+(6,268,913 to 6,096,353 bytes). Median loopback time fell from
+4.04 to 3.18\,s (three eight-worker trials each). The independent
+decoder covers $r+h\le4$. The split decoder corrected all nine error patterns
+satisfying $r+2h\le4$ and failed on both patterns outside that bound (Lemma~\ref{lem:split}).
+
+\begin{table}[tb]
+\caption{End-to-end comparison on the same host ($n=2^{20}$). Setup included. Times are receiver medians (five verified runs per cell).}
+\label{tab:xeon}
+\centering\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Protocol & Traffic (MB) & 10 Mbps (s) & 100 Mbps (s)\\
+\midrule
+KKRT16 & 119.84 & 96.434 & 10.157\\
+RR22 Baxos & 33.45 & 27.569 & 3.482\\
+RR22 Ribbon & 31.83 & 26.236 & 3.354\\
+FastPSI~\cite{fastpsi} & 34.86 & 28.598 & 3.956\\
+\scheme{} (0.952) & 15.35 & 15.479 & 5.678\\
+\scheme{} (0.921) & 15.65 & 15.602 & 5.085\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Bandwidth and latency.}
+For Table~\ref{tab:xeon}, we ran both parties as separate processes
+on a Xeon Gold 6530 (Ubuntu 22.04, four workers, 128 common items,
+40\,ms relay RTT). At OKVS rate $0.952$, SketchPSI exchanges 56.0\%
+fewer bytes than FastPSI. At 10\,Mbps this reduces median receiver
+time by 45.9\%. At 100\,Mbps the per-byte transmission saving
+falls by a factor of ten. Both SketchPSI variants then take longer than FastPSI
+and RR22 but remain faster than KKRT16.
+
+\section{Related Work}
+PSI protocols based on public-key techniques~\cite{fn04}, OT
+extension~\cite{psz14,phasing,kkrt} or oblivious pseudorandom functions
+(OPRFs)~\cite{internetpsi,jit} differ in how they compare inputs.
+In OPRF-based PSI, the receiver still needs to identify which of its
+outputs the sender holds. RR22 uses subfield VOLE~\cite{rr} and
+RB-OKVS uses random bands~\cite{rb} to reduce label generation
+costs~\cite{volepsi,faster}. FastPSI~\cite{fastpsi} uses a bucket-based
+OKVS and is the current SOTA baseline in our same-host comparison.
+SketchPSI reduces the cost of the subsequent
+comparison for equal-sized sets. Unequal or small sets~\cite{smallpsi,unequal}
+and circuit PSI~\cite{circuitpsi} have different cost models.
+
+Our one-way bound for intersection~\cite{st,hpzz,brody} limits the
+probability of any error across the batch, whereas approximate
+membership~\cite{carter} allows errors per query. Reconciliation
+sketches~\cite{sketch,minsky,edd} exploit a small symmetric difference.
+Even for disjoint sets, our predictions fail only on accidental prefix
+matches. To hide these matches, we use an encrypted vector akin to
+that of FrodoPIR~\cite{frodo} to compute 240 parities over all selected
+rows in one query instead of retrieving individual records.
+
+\section{Conclusion}
+By predicting suffixes locally and correcting errors privately,
+SketchPSI reduces the return to 46.5115 bits per item at $n=2^{20}$.
+With label generation fixed, this saves 27.33\% over Tag82 on the
+return and 12.99\% overall. The reduction matters most on slow links. At 100\,Mbps
+the smaller return gives no consistent time advantage over Tag82.
+
+\begin{thebibliography}{99}\label{end:maintext}
+
+\bibitem{water}
+Agarwal, A., Raghuraman, S., Rindal, P.: Fully distributed multi-point
+functions for PCGs and beyond. \eprint{2025/2294} (2025).
+
+\bibitem{alsz}
+Asharov, G., Lindell, Y., Schneider, T., Zohner, M.: More efficient oblivious transfer and extensions for faster secure computation.
+In: \href{https://yehudalindell.com/publications/more-efficient-oblivious-transfer-and-extensions-for-faster-secure-computation/}{ACM CCS}, pp.~535--548 (2013).
+
+\bibitem{jit}
+Bellare, M., Ranjan, R., Riepel, D.:
+Just-in-time-OPRFs and a modular framework for fast private set
+intersection. In: \href{https://doi.org/10.1007/978-3-032-35418-1_12}{CRYPTO 2026}, LNCS, vol.~16807, pp.~361--393. Springer (2026).
+
+\bibitem{rb}
+Bienstock, A., Patel, S., Seo, J.Y., Yeo, K.:
+Near-optimal oblivious key-value stores for efficient PSI, PSU and
+volume-hiding multi-maps. In:
+\href{https://www.usenix.org/conference/usenixsecurity23/presentation/bienstock}{USENIX Security} (2023).
+
+\bibitem{qa-analysis}
+Bouillaguet, C., Delaplace, C., Hamdad, M., Vergnaud, D.: Practical
+cryptanalysis of pseudorandom correlation generators based on
+quasi-abelian syndrome decoding. In:
+\href{https://doi.org/10.1007/978-981-95-5113-2_14}{ASIACRYPT}, pp.~436--465 (2025).
+
+\bibitem{compress}
+Boyle, E., Couteau, G., Gilboa, N., Ishai, Y.: Compressing vector OLE.
+In: \href{https://doi.org/10.1145/3243734.3243868}{ACM CCS} (2018).
+
+\bibitem{silent}
+Boyle, E., Couteau, G., Gilboa, N., Ishai, Y., Kohl, L., Scholl, P.: Efficient pseudorandom correlation generators: Silent OT extension and more.
+In: \href{https://publikationen.bibliothek.kit.edu/1000098669}{CRYPTO} (2019).
+
+\bibitem{brody}
+Brody, J., Chakrabarti, A., Kondapally, R., Woodruff, D.P., Yaroslavtsev, G.: Beyond set disjointness: The communication complexity of finding the intersection.
+\href{https://works.swarthmore.edu/fac-comp-sci/95/}{Algorithmica} 76, 796--845 (2016).
+
+\bibitem{carter}
+Carter, L., Floyd, R., Gill, J., Markowsky, G., Wegman, M.: Exact and
+approximate membership testers. In:
+\href{https://doi.org/10.1145/800133.804332}{STOC}, pp.~59--65 (1978).
+
+\bibitem{internetpsi}
+Chase, M., Miao, P.: Private set intersection in the Internet setting from lightweight oblivious PRF.
+In: \href{https://dblp.org/rec/conf/crypto/ChaseM20}{CRYPTO} (2020).
+
+\bibitem{frodo}
+Davidson, A., Pestana, G., Celi, S.: FrodoPIR: Simple, scalable,
+single-server private information retrieval.
+\href{https://doi.org/10.56553/popets-2023-0022}{PoPETs} 2023(1) (2023).
+
+\bibitem{dpf}
+de Castro, L., Polychroniadou, A.: Lightweight, maliciously secure
+verifiable function secret sharing. In:
+\href{https://iacr.org/archive/eurocrypt2022/132760204/132760204.pdf}{EUROCRYPT} (2022).
+
+\bibitem{sketch}
+Dodis, Y., Ostrovsky, R., Reyzin, L., Smith, A.:
+Fuzzy extractors: How to generate strong keys from biometrics and
+other noisy data. \href{https://www.cs.bu.edu/~reyzin/fuzzy.html}{SIAM J. Comput.} 38(1), 97--139 (2008).
+
+\bibitem{edd}
+Eppstein, D., Goodrich, M.T., Uyeda, F., Varghese, G.: What's the difference? Efficient set reconciliation without prior context.
+In: \href{https://doi.org/10.1145/2043164.2018462}{ACM SIGCOMM} (2011).
+
+\bibitem{fn04}
+Freedman, M.J., Nissim, K., Pinkas, B.: Efficient private matching and set intersection.
+In: \href{https://doi.org/10.1007/978-3-540-24676-3_1}{EUROCRYPT}, pp.~1--19 (2004).
+
+\bibitem{half}
+Guo, X., Yang, K., Wang, X., Zhang, W., Xie, X., Zhang, J., Liu, Z.: Half-Tree: Halving the cost of tree expansion in COT and DPF.
+In: \href{https://dblp.org/db/conf/eurocrypt/eurocrypt2023-1.html}{EUROCRYPT}, pp.~330--362 (2023).
+
+\bibitem{hpzz}
+Huang, D., Pettie, S., Zhang, Y., Zhang, Z.: The communication complexity of set intersection and multiple equality testing.
+\href{https://doi.org/10.1137/20M1326040}{SIAM J. Comput.} 50(2), 674--717 (2021).
+
+\bibitem{iknp}
+Ishai, Y., Kilian, J., Nissim, K., Petrank, E.: Extending oblivious transfers efficiently.
+In: \href{https://doi.org/10.1007/978-3-540-45146-4_9}{CRYPTO}, pp.~145--161 (2003).
+
+\bibitem{unequal}
+Kiss, \'{A}., Liu, J., Schneider, T., Asokan, N., Pinkas, B.: Private set intersection for unequal set sizes with mobile applications.
+\href{https://doi.org/10.1515/popets-2017-0044}{PoPETs} 2017(4), 177--197 (2017).
+
+\bibitem{kkrt}
+Kolesnikov, V., Kumaresan, R., Rosulek, M., Trieu, N.: Efficient
+batched oblivious PRF with applications to private set intersection.
+In: \href{https://doi.org/10.1145/2976749.2978381}{ACM CCS} (2016).
+
+\bibitem{qa}
+Li, Z., Liu, H., Xing, C., Yao, Y., Yuan, C.: Efficient
+pseudorandom correlation generators over binary extension fields
+and more. In:
+\href{https://link.springer.com/book/10.1007/978-3-032-45166-8}{ASIACRYPT 2026}, pp.~98--129. Springer (2027).
+
+\bibitem{lindell}
+Lindell, Y.: How to simulate it -- a tutorial on the simulation proof technique.
+In: \href{https://doi.org/10.1007/978-3-319-57048-8_6}{Tutorials on the Foundations of Cryptography}, pp.~277--346 (2017).
+
+\bibitem{fastpsi}
+Ling, G., Tang, P., Tang, F., Sun, S., Ji, S., Qiu, W.:
+Ultra-fast private set intersection from efficient oblivious key-value
+stores. \href{https://doi.org/10.1109/TDSC.2025.3557963}{IEEE TDSC}
+22(5), 4998--5014 (2025).
+
+\bibitem{faster}
+Ling, G., Tang, P., Shan, J., Xiang, L., Qiu, W.:
+Faster than ever: A new lightweight private set intersection and its
+variants. In: \href{https://www.ndss-symposium.org/ndss-paper/faster-than-ever-a-new-lightweight-private-set-intersection-and-its-variants/}{NDSS} (2026).
+
+\bibitem{minsky}
+Minsky, Y., Trachtenberg, A., Zippel, R.: Set reconciliation with nearly optimal communication complexity.
+\href{https://ipsit.bu.edu/documents/ieee-it3-web.pdf}{IEEE Trans. Inf. Theory} 49(9), 2213--2218 (2003).
+
+\bibitem{circuitpsi}
+Pinkas, B., Schneider, T., Weinert, C., Wieder, U.: Efficient circuit-based PSI via cuckoo hashing.
+In: \href{https://dblp.org/rec/conf/eurocrypt/Pinkas0WW18.html}{EUROCRYPT} (2018).
+
+\bibitem{phasing}
+Pinkas, B., Schneider, T., Segev, G., Zohner, M.: Phasing: Private set intersection using permutation-based hashing.
+In: \href{https://www.usenix.org/conference/usenixsecurity15/technical-sessions/presentation/pinkas}{USENIX Security} (2015).
+
+\bibitem{psz14}
+Pinkas, B., Schneider, T., Zohner, M.: Faster private set intersection based on OT extension.
+In: \href{https://www.usenix.org/conference/usenixsecurity14/technical-sessions/presentation/pinkas}{USENIX Security} (2014).
+
+\bibitem{rr}
+Raghuraman, S., Rindal, P.: Blazing fast PSI from improved OKVS
+and subfield VOLE. In: \href{https://doi.org/10.1145/3548606.3560658}{ACM CCS}, pp.~2505--2517 (2022).
+
+\bibitem{regev}
+Regev, O.: On lattices, learning with errors, random linear codes, and cryptography.
+\href{https://dblp.uni-trier.de/rec/journals/jacm/Regev09.html}{J. ACM} 56(6) (2009).
+
+\bibitem{volepsi}
+Rindal, P., Schoppmann, P.: VOLE-PSI: Fast OPRF and circuit-PSI from vector-OLE.
+In: \href{https://doi.org/10.1007/978-3-030-77886-6_31}{EUROCRYPT} (2021).
+
+\bibitem{smallpsi}
+Rosulek, M., Trieu, N.: Compact and malicious private set intersection for small sets.
+In: \href{https://doi.org/10.1145/3460120.3484778}{ACM CCS} (2021).
+
+\bibitem{st}
+Sa\u{g}lam, M., Tardos, G.: On the communication complexity of sparse set disjointness and exists-equal problems.
+In: \href{https://ieee-focs.org/FOCS-2013-Papers/5135a678.pdf}{FOCS}, pp.~678--687 (2013).
+
+\bibitem{ef}
+Vigna, S.: Quasi-succinct indices.
+In: \href{https://air.unimi.it/handle/2434/237161}{ACM WSDM} (2013).
+
+\end{thebibliography}
+\appendix
+\renewcommand{\theHsection}{appendix.\Alph{section}}
+\section{Experimental details}\label{app:measure}
+\begingroup\small
+We used libPSI \texttt{1159df1}, RR22 \texttt{1ecfe79} and QA384-S4.
+FastPSI \texttt{406f8ee} (YACL \texttt{620018e}) used two one-way brpc relays.
+Other runs used one bidirectional relay. Timings exclude input loading
+and connection setup.
+Wi-Fi inputs were \texttt{item} $i$ for $0\le i<n$ ($X$) and
+$n-128\le i\le 2n-129$ ($Y$). We checked the outputs for the last 128 items of $X$.
+We obtain $h$ by subtracting errors in both halves from the logged
+high-half error count.
+
+Version 7 batches inversions, reorganizes hint accumulation, processes
+rows in stripes and radix-sorts prefixes. On Linux loopback these changes
+reduced the slower party's median time relative to version 6 by 20.0\%
+(four workers) and 15.1\% (eight). Neither the version nor the five
+intersection sizes changed the byte count. Four-worker medians including
+waits were 0.88\,s (setup), 0.69\,s (rows), 0.60\,s (correction),
+0.81\,s (labels) and 1.57\,s (return). Across 25 two-host runs
+($2^{20}$, OKVS rate $0.952$), median peak memory was 692\,MiB
+for $X$ and 525\,MiB for $Y$. On separate hardware (loopback, shared queue, 20\,ms each way, 1\%
+loss, three trials per setting), SketchPSI (rate $0.952$) took 1.87\,s
+less than Tag82 at 10\,Mbps and 0.57\,s more at 40\,Mbps.
+
+\par\endgroup
+\section{Setup and oracle comparisons}\label{sec:setup}
+\label{app:games}
+\paragraph{Base OT.}
+On P-256 with generator $G_0$, $X$ publishes $A_1=a_1G_0$ and
+$C_1=x_1G_0$. For choice $c_i$, $Y$ sends $B_i=b_iG_0+c_i C_1$.
+Pad $j$ hashes the horizontal coordinate of
+$a_1(B_i-jC_1)$ with session, index and branch. In L1,
+translation hides $c_i$ from $X$ up to the group exceptions.
+For $Y$ we use a single DDH challenge $T_1$. The unselected point
+in S1 is $b_iA_1+(2c_i-1)T_1$. For random $T_1$, each horizontal
+coordinate query gives at most two candidates. Until a hit,
+independent strings replace the unselected pads.
+
+\paragraph{Sender view (S1--S3).}
+In S1 the simulator retains $Y$'s known parents and selected pad
+in each of the 32 small trees (Appendix~\ref{sec:trees}). It samples
+two fresh children at a hidden parent. The visible sibling and
+selected pad determine one ciphertext, while the independent pad
+makes the other uniform. The simulator uses the same siblings and
+visible streams to form the payload and packed path corrections.
+For a missing index $d_0$, each correction has the form
+$M=w+\sum_{k\ne d_0}Z_k+Z_{d_0}$. Until a hit, each type and
+octet has a fresh missing stream, so the corrections are jointly
+uniform given the visible streams and any payload and path vectors
+$w$. The large trees and checksums reuse these shares. On placement
+failure we extend the comparison with arbitrary vectors and count
+the failure probability once.
+
+In S2 we install $\alpha$ before simulating setup. The challenge
+provides $U$ in $P+U$. In the uniform branch this message hides
+$P$ even given the simulated setup. In S3 the simulator samples
+the message directly and computes $Y$'s labels from its state.
+
+\paragraph{Receiver view (L2--L4).}
+After L1 the simulator keeps $X$'s small trees and shares $c_g,u$.
+It expands known parents in the large trees, samples the visible
+sibling $u_0$ of the missing parent uniformly and computes the
+selected ciphertext from the side sum. At the last split it also
+samples the other ciphertext uniformly. The public cipher determines
+the known leaf shares. For a uniform checksum $t_g$, the missing
+share is $C_h=t_g+c_g+\sum_{j\ne h}D_j$. The simulator uses these coins, shares and
+oracle tables to complete the return.
+
+To couple this simulation to the real tables, let $v_0$ be the XOR
+of the visible parents. The missing parent is $z=S_0+v_0$. At an
+interior node,~\eqref{eq:twist} specifies output $u_0+Jz$ or
+$u_0+(J+I)z$ at $z$. Both maps are bijective in $z$. The identity
+$v=u+pS_0$ gives the real selected ciphertext. At the final level
+the two keys have outputs $u_0+z$ and $z'+z$ for an independent
+hidden child $z'$. The other ciphertext fixes a pad at $u+S_0$
+in the opposite hash branch. The conversion entry at $z'$ has
+output $C_h+b_g\Delta+z'$, uniform for fresh $z'$ conditional on
+the visible data and $\Delta$.
+
+Only the coupling reserves these entries. The visible experiment
+uses ordinary lazy tables throughout the return. The coupling
+accounts for any prior conflict or subsequent forward or inverse
+hit. In L4 the simulator assigns independent labels to sender-only
+items. Lemma~\ref{lem:labgen} accounts for the zero coefficient
+and the first hidden-label query.
+
+\section{Concrete error accounting}\label{app:ledger}
+For~\eqref{eq:mainbound} we count public table conflicts and hits on
+reserved entries, including the first hidden-label query of
+Lemma~\ref{lem:labgen}.
+Write $\beta(B)=\binom B2/2^{128}$ and $J_q=Q+2^{36}$, including
+internal calls. With distinct counter domains, the matrix uses
+$B_L=nd/8$ blocks and the public bucket maps and multiplier use
+$B_A=32\lceil N/128\rceil+8\lceil N/16\rceil$ blocks. Install
+distinct challenge blocks in the target permutation and extend by
+a uniform bijection on the unused range. The corresponding
+switching losses are $2\beta(B_L)$ and $4\beta(B_A)$. The
+$K_0=16\cdot1024+6$ key offsets are distinct. Before sampling
+the session string, each occupied key rules out at most $K_0$
+strings. We allow eight such key comparisons.
+
+We bound first hits in the visible experiment, which ignores the
+entries reserved in the coupling. In S1, the OT index and branch
+identify the unselected pad. The tree and level locate the hidden
+parent in a small tree. For a stream query, its type, octet, leaf and block
+identify the call that uses the missing seed.
+
+In L2, the tree and level likewise locate the interior parent.
+At the final split in L3, the left and right keys select separate
+entries for the last parent of a given tree. The tree, level and branch identify the
+other hash pad, while the tree and conversion key identify the
+missing leaf. Thus a query can hit at most one hidden entry in
+each of the eight families. Taking a union bound over $J_q$ calls,
+two directions, two roles and four passes per role gives
+$8\cdot2\cdot2\cdot4 J_q/2^{128}=128J_q/2^{128}$.
+
+For group order $\ell_G$, adding the DDH point hit, digest and label
+collisions, group exceptions and row rejection ($2^{-120}$) gives
+\begin{align*}
+\delta_{\rm sim}={}&(128+8K_0)J_q/2^{128}+4J_q^2/2^{256}+Q/2^{128}\\
+ &+(2Q+12\cdot256)/(\ell_G-1)+2^{-120}+2\beta(B_L)+4\beta(B_A).
+\end{align*}
+Thus $\delta_{\rm sim}=\eps_H+Q/2^{128}$. At $Q=2^{64}$,
+$\log_2\delta_{\rm sim}\simeq-46.998$. Including
+$p_R+p_H+p_B+p_{\rm ret}$ brings the total to $0.29272\cdot2^{-40}$.
+The additional $n/2^{64}$ term for privacy raises it to
+$0.35522\cdot2^{-40}$. Both calculations assume the event counts
+and internal-call bound above.
+
+\section{Placement and tree expansion}\label{app:qa}\label{sec:placement}
+Each coordinate has four independent bucket choices, one uniform
+choice in each group of 128 buckets. A bucket holds $2^{14}$ leaves
+indexed by the ranks of its coordinates in increasing order.
+For each support, an augmenting-path algorithm assigns its points
+to distinct buckets. Each unused bucket gets a random hole with
+zero payload.
+\begin{claimlem}[Placement]\label{lem:placement}
+Under independent public tape bits, $p_H<2^{-71}$ bounds matching
+failure of either support and $p_B<2^{-200}$ bounds bucket overflow.
+\end{claimlem}
+\begin{proof}
+A Hall witness of size $k$ needs $k-1$ buckets across all four
+groups, so $k\ge5$. For fixed distinct support points and a
+fixed bucket set, the probability per point is at most
+$((k-1)/512)^4$ by the arithmetic-geometric mean inequality.
+Thus $p_H\le 2\sum_{k=5}^{384}\binom{384}{k}\binom{512}{k-1}
+((k-1)/512)^{4k}$. For each bucket take the moment at $5/4$ of its
+$\mathrm{Bin}(N,1/128)$ load to obtain
+$p_B\le512(513/512)^N(4/5)^{16384}$.
+\end{proof}
+
+\paragraph{Expansion.}\label{sec:trees}
+The 256 base OT choices encode $\Delta$ and $S_0$ in 32 octets. Two padded XORs per level of each depth-eight
+tree let $Y$ recover all leaves except $d_0$, the selected octet.
+Let $\iota(k)$ insert $k$ at the octet's position in the two
+lanes. For a payload vector $b$, $X$ sends $M=b+\sum_k Z_k$.
+It keeps $\sum_k\iota(k)Z_k$, and $Y$ keeps
+$\sum_{k\ne d_0}\iota(k\oplus d_0)Z_k+\iota(d_0)M$. Summing
+over the payload octets gives $c_g+d_g=b_g\Delta$. The path
+octets use the binary version, giving $v=u+pS_0$.
+
+In each depth-14 tree with root $S_0$, the interior split is
+\begin{equation}\label{eq:twist}
+ J(a,b)=(b,a+b),\qquad L=E_k(z)+Jz,\qquad R=L+z.
+\end{equation}
+Each level sums to $S_0$. From $R_\Sigma+v$ and $u$, $X$ recovers its
+path-side sum and subtracts known terms to get the sibling.
+The final children $E_{k_i}(z)+z$ use distinct keys. The ciphertexts
+$R_\Sigma+\HH_0(v)$ and $L_\Sigma+\HH_1(v+S_0)$ use tree and level
+domains. Each leaf yields $D_j=E_{k'}(z')+z'$ under a new key.
+Using the sender's $d_g+\sum_jD_j$, $X$'s own $c_g$ and the known leaves,
+$X$ recovers $C_h=D_h+b_g\Delta$. XORing each coordinate's four candidates
+gives difference $e_i[j]\Delta$. Apply~\eqref{eq:spectral} in
+both lanes to obtain~\eqref{eq:vole}.
+
+\end{document}
